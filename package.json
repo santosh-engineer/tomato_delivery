@@ -1,0 +1,38 @@
+{
+  "name": "tomato-live",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "workspaces": [
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@tomato/server",
+    "dev:web": "npm run dev --workspace=@tomato/web",
+    "build": "npm run build --workspace=@tomato/web && npm run build --workspace=@tomato/server",
+    "build:server": "npm run build --workspace=@tomato/server",
+    "build:web": "npm run build --workspace=@tomato/web",
+    "start": "node apps/server/dist/main.js",
+    "migrate": "tsx apps/server/src/platform/db/run-migrate.ts",
+    "seed": "tsx scripts/seed.ts",
+    "simulate": "tsx scripts/simulate.ts",
+    "lint": "eslint apps/server/src apps/web/src tests scripts",
+    "typecheck": "npm run typecheck --workspace=@tomato/server && npm run typecheck --workspace=@tomato/web",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@types/node": "^22.13.5",
+    "eslint": "^9.21.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.24.1",
+    "vitest": "^3.0.7"
+  }
+}
