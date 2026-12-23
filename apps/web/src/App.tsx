@@ -88,15 +88,6 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <a
-              href="/docs"
-              target="_blank"
-              rel="noreferrer"
-              className="hidden sm:inline-flex text-xs font-semibold px-3 py-2 rounded-lg text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
-            >
-              API Docs
-            </a>
-
             <button
               type="button"
               aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}

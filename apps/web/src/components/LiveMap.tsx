@@ -9,6 +9,17 @@ interface LiveMapProps {
   heightClass?: string;
 }
 
+const CARTO_LIGHT_URL =
+  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+const CARTO_DARK_URL =
+  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+const ESRI_FALLBACK_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+
+function isDarkMode(): boolean {
+  return document.documentElement.classList.contains("dark");
+}
+
 function createPinIcon(label: string, bg: string): L.DivIcon {
   return L.divIcon({
     className: "tomato-map-pin",
@@ -26,6 +37,7 @@ export function LiveMap({
 }: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const restMarkerRef = useRef<L.Marker | null>(null);
   const dropMarkerRef = useRef<L.Marker | null>(null);
   const riderMarkerRef = useRef<L.Marker | null>(null);
@@ -41,17 +53,52 @@ export function LiveMap({
       zoomControl: true,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-    }).addTo(map);
+    let switchedToFallback = false;
+    const attachTiles = (url: string, attribution: string, subdomains = "abcd") => {
+      if (tileLayerRef.current) {
+        map.removeLayer(tileLayerRef.current);
+      }
+      const layer = L.tileLayer(url, {
+        attribution,
+        subdomains,
+        maxZoom: 19,
+      });
+      layer.on("tileerror", () => {
+        if (!switchedToFallback) {
+          switchedToFallback = true;
+          attachTiles(
+            ESRI_FALLBACK_URL,
+            "Tiles &copy; Esri &mdash; Source: Esri, TomTom, Garmin, FAO, NOAA, USGS",
+            "abc"
+          );
+        }
+      });
+      layer.addTo(map);
+      tileLayerRef.current = layer;
+    };
+
+    const cartoAttribution =
+      '&copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>';
+
+    attachTiles(isDarkMode() ? CARTO_DARK_URL : CARTO_LIGHT_URL, cartoAttribution);
+
+    const observer = new MutationObserver(() => {
+      if (!switchedToFallback) {
+        attachTiles(isDarkMode() ? CARTO_DARK_URL : CARTO_LIGHT_URL, cartoAttribution);
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
 
     mapRef.current = map;
 
     return () => {
+      observer.disconnect();
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       restMarkerRef.current = null;
       dropMarkerRef.current = null;
       riderMarkerRef.current = null;
