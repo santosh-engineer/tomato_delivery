@@ -36,3 +36,9 @@ Real bugs encountered while building and testing Tomato Live, root causes, and f
   - Added immediate post-commit `wakeOutbox()` trigger and parallelized outbox publishing (`Promise.allSettled`), raised worker concurrency (`20` dispatch / `16` expiry), and cached surge counts for 2 s.
   - Added structured timing logs (`ready_to_offer_ms`, `queue_wait_ms`, `tx_ms`, `attempt`, `radius_m`, `candidates_checked`).
   - Added backlog unit tests (`tests/unit/dispatch-backoff.test.ts`) and integration backlog latency test (`tests/integration/api-e2e.test.ts`).
+- **Verified live:** Fresh `READY` order behind 9 unassignable backlog orders dropped from **`p50 = 11,836 ms`** to **`68 ms` server-side** (`636 ms` round-trip India ↔ Amsterdam), with **`reconciler_reenqueued = 8`** (1 per dead order, zero retry storm).
+
+## 6. OpenAPI `/docs/json` 500 With Raw JSON Schema (`apps/server/src/modules/payments/payments.routes.ts`)
+- **Symptom:** Adding plain JSON Schema objects to `/api/payments/webhook` caused `fastify-type-provider-zod`'s `jsonSchemaTransform` to throw HTTP `500` on `GET /docs/json`.
+- **Fix:** Switched `/api/payments/webhook` to reuse Zod `paymentWebhookSchema` + `webhookResponseSchema` while keeping the pass-through `validatorCompiler` so raw-byte HMAC verification stays intact.
+- **Verified:** `GET /docs/json` returned HTTP `200` with full request & response schemas across all required endpoints (`18/25` routes).

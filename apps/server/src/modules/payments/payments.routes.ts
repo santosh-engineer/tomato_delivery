@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { makeAuthGuard, requireUser, type JwtService } from "../../platform/auth/jwt.js";
 import type { PaymentsService } from "./payments.service.js";
+import { paymentWebhookSchema } from "./payments.schema.js";
 
 const webhookResponseSchema = z.object({
   ok: z.boolean(),
@@ -37,42 +38,16 @@ export const paymentsRoutes: FastifyPluginAsync<PaymentsRoutesDeps> = async (fas
         schema: {
           tags: ["Payments"],
           summary: "Verify HMAC-signed payment webhook and mark order paid (idempotent)",
-          headers: {
-            type: "object",
-            properties: {
-              "x-signature": {
-                type: "string",
-                description: "t=<unix_seconds>,v1=<hex HMAC-SHA256(secret, '<t>.<raw body>')>",
-              },
-            },
-          },
-          body: {
-            type: "object",
-            required: ["id", "type", "data"],
-            properties: {
-              id: { type: "string" },
-              type: { type: "string", enum: ["payment.succeeded"] },
-              data: {
-                type: "object",
-                required: ["order_id", "amount"],
-                properties: {
-                  order_id: { type: "string", format: "uuid" },
-                  amount: { type: "number" },
-                },
-              },
-            },
-          },
-          response: {
-            200: {
-              type: "object",
-              properties: {
-                ok: { type: "boolean" },
-                duplicate: { type: "boolean" },
-                order_id: { type: "string", format: "uuid" },
-                refund_required: { type: "boolean" },
-              },
-            },
-          },
+          headers: z
+            .object({
+              "x-signature": z
+                .string()
+                .optional()
+                .describe("t=<unix_seconds>,v1=<hex HMAC-SHA256(secret, '<t>.<raw body>')>"),
+            })
+            .passthrough(),
+          body: paymentWebhookSchema,
+          response: { 200: webhookResponseSchema },
         },
         validatorCompiler: () => (data) => ({ value: data }),
       },
