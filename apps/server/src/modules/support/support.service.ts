@@ -232,7 +232,7 @@ export class SupportService {
 
     try {
       if (this.config.LLM_PROVIDER === "gemini") {
-        const model = this.config.LLM_MODEL || "gemini-2.0-flash";
+        const model = this.config.LLM_MODEL || "gemini-3.5-flash-lite";
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.config.LLM_API_KEY)}`;
         const res = await fetch(url, {
           method: "POST",

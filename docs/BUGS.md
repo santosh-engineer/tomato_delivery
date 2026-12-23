@@ -15,3 +15,8 @@ Real bugs encountered while building and testing Tomato Live, root causes, and f
 ## 3. SSE CORS Origin Reflection (`apps/server/src/modules/tracking/tracking.routes.ts`)
 - **Symptom (found in audit):** Hijacked SSE response echoed arbitrary `request.headers.origin` in `Access-Control-Allow-Origin` even in production.
 - **Fix:** Check `request.headers.origin` against the configured `CORS_ORIGIN` allowlist (allowing `*` only when explicitly configured or outside production) and emit `Vary: Origin`.
+
+## 4. Deprecated Default Gemini Model (`apps/server/src/modules/support/support.service.ts`)
+- **Symptom (found testing live):** After configuring `LLM_PROVIDER=gemini` with `gemini-2.0-flash`, `POST /api/support/ask` gracefully fell back to `source: "template"`. Probing the API returned HTTP `404` stating `gemini-2.0-flash` and `gemini-2.5-flash` are no longer available to new users.
+- **Fix:** Updated the default model and Railway `LLM_MODEL` to `gemini-3.5-flash-lite`, which responds with HTTP `200` and strict JSON matching `llmAnswerSchema`.
+- **Verified:** Live `POST /api/support/ask` on Railway returned `source: "llm"`.
