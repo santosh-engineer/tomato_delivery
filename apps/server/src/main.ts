@@ -6,6 +6,7 @@ import { runMigrations } from "./platform/db/migrate.js";
 import { createRedisClient } from "./platform/redis/redis.js";
 import { createQueues } from "./platform/queue/queues.js";
 import { buildApp } from "./app.js";
+import { seedDemoData } from "./modules/auth/demo-seed.js";
 import { startBackgroundRuntime } from "./modules/dispatch/dispatch.worker.js";
 
 async function main(): Promise<void> {
@@ -29,6 +30,9 @@ async function main(): Promise<void> {
   });
 
   await authService.ensureAdminExists();
+  if (config.DEMO_ACCOUNTS_ENABLED) {
+    await seedDemoData(pool, redis, logger);
+  }
 
   const shouldRunWorker = config.ROLE === "all" || config.ROLE === "worker";
   const shouldRunApi = config.ROLE === "all" || config.ROLE === "api";
