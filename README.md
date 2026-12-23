@@ -4,9 +4,15 @@ Real-time hyperlocal food delivery dispatch backend and live tracking web app bu
 When food is marked ready, Tomato Live finds the nearest free online rider via Redis GEO, creates capacity-safe offers in PostgreSQL with zero double assignment, verifies HMAC-signed payment webhooks, streams live rider location + ETA over SSE, and answers customer order questions grounded in real data.
 
 ## Live Links
-- **App URL:** _Updated upon deployment_
-- **OpenAPI Docs:** `<LIVE_URL>/docs`
-- **Health / Ready:** `<LIVE_URL>/health`, `<LIVE_URL>/ready`
+- **App URL:** https://tomato-live-production-8abb816a.up.railway.app
+- **OpenAPI Docs:** https://tomato-live-production-8abb816a.up.railway.app/docs
+- **Health / Ready:** https://tomato-live-production-8abb816a.up.railway.app/health · https://tomato-live-production-8abb816a.up.railway.app/ready
+- **Repository:** https://github.com/santosh-engineer/tomato_delivery
+
+## 3-Line Submission Summary
+Tomato Live is a production-grade hyperlocal food delivery dispatch backend and live tracking web app built with Fastify 5, TypeScript, PostgreSQL, Redis GEO/BullMQ, and React/Leaflet.
+When food is marked ready, an outbox-backed BullMQ worker assigns the nearest free online rider using `order -> rider FOR UPDATE SKIP LOCKED` locking, a partial unique pending-offer index, delayed expiry jobs, and a reconciler — with raw-byte HMAC payment webhooks, live SSE tracking/ETA, and grounded AI support.
+Deployed live on Railway (managed PostgreSQL + Redis); verified with a live 300-order, 100-rider simulation achieving 300/300 accepted orders, 433 parallel double-accept replays, 0 ping errors, and 0 violations (`p50 = 1188 ms`, `p95 = 5027 ms`).
 
 ## Demo Logins (non-admin)
 One-tap login buttons are provided on the sign-in screen (seeded via `npm run seed`):
@@ -57,14 +63,56 @@ npm run seed
 npm run dev
 ```
 
-## Verification & Simulation
+## Verification & Live Simulation Results
+
+Local automated checks:
+- `npm run lint` — 0 errors, 0 warnings (`no-explicit-any: error`)
+- `npm run typecheck` — 0 errors (server + web, strict TypeScript)
+- `npm run build` — production Vite + TypeScript builds green
+- `npm run test:unit` — 4/4 files, 13/13 tests passed (exhaustive state machine matrix, raw-byte HMAC signatures, ETA engine, deterministic delay rules)
+
+Live Railway contract smoke test (`https://tomato-live-production-8abb816a.up.railway.app`):
+- `GET /health`, `GET /ready` (`postgres: ok`, `redis: ok`), `GET /docs/`, `GET /` — all `200`
+- 5 concurrent identical `POST /api/orders` → `1× 201`, `4× 200`, 1 unique order; altered body with same key → `409`
+- Unpaid `PLACED -> ACCEPTED` blocked (`409`)
+- Webhooks: forged (`401`), stale timestamp (`400`), amount mismatch (`409` rolled back), valid (`200`), replay (`200 {"ok":true,"duplicate":true}`)
+- AI support: wrong owner (`403`), grounded response (`status: PLACED`, `delay_reason: ON_TIME`, `source: template`), off-topic polite refusal
+- Live SSE (`GET /api/orders/:id/track`): `200`, real `event: status` received immediately over HTTPS
+- Admin ops (`GET /api/ops/delays`): non-admin rejected (`403`)
+
+Live 300-order, 100-rider simulation (`scripts/simulate.ts`, `capacity=4`, 1m24s elapsed):
+```json
+{
+  "orders_requested": 300,
+  "orders_created": 300,
+  "orders_accepted": 300,
+  "double_accept_replays": 433,
+  "ignored_offers": 15,
+  "late_accept_conflicts": 0,
+  "ping_errors": 0,
+  "time_to_offer_ms": {
+    "count": 300,
+    "p50": 1188,
+    "p95": 5027
+  },
+  "violations_count": 0
+}
+```
+
+Server-side metrics (`GET /api/ops/overview` after 30 smoke + 300 full simulation orders):
+- `DELIVERED`: **330**, `unassigned_ready_orders`: **0**, `active_pending_offers`: **0**, `delayed_orders`: **0**
+- Server-side `time_to_offer_ms`: **p50 = 381 ms**, **p95 = 855 ms** (`338` offers created, `330` accepted, `8` expired & cleanly reassigned)
+- Server-side `time_to_accept_ms`: **p50 = 775 ms**, **p95 = 1943 ms**
+- `location_pings`: **1,540** (Redis GEO only), `reconciler_reenqueued`: **25**
+
+Commands:
 
 ```bash
 npm run lint
 npm run typecheck
 npm run test:unit
 npm run test:integration
-npm run simulate -- --url=http://127.0.0.1:3000 --orders=300 --riders=100
+npm run simulate -- --url=https://tomato-live-production-8abb816a.up.railway.app --orders=300 --riders=100
 ```
 
 ## Documentation
