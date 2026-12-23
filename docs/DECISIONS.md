@@ -25,6 +25,7 @@ Recorded whenever a specification detail is ambiguous or a trade-off is chosen.
 - Load count (`assigned orders in READY/PICKED_UP` + `unexpired PENDING offers`) always runs as a separate SQL statement **after** acquiring the rider row lock, so concurrent transactions see the committed state of the previous lock holder.
 - Recently rejected/expired rider offers for the same order are skipped during the current dispatch pass unless no other candidate is available (prevents starvation when few riders exist while avoiding immediate re-offer loops).
 - Surge-aware dispatch (bonus): when waiting READY unassigned orders exceed free riders, the worker widens search radius in steps up to `DISPATCH_MAX_RADIUS_M` and prioritizes oldest orders first.
+- Route-aware batching (bonus): when `BATCHING_ENABLED=true`, `dispatch.batching.ts` checks eligibility for riders already carrying a `READY` order (same restaurant or within 500 m, dropoffs within 1.5 km, added detour at most 1.8 km) while still strictly respecting rider capacity via `FOR UPDATE SKIP LOCKED` and separate load counting. Batching metadata (`batched`, `batched_with_order_id`, `added_detour_m`) is recorded in `order_events`.
 
 ## 5. Eval Actors & Pricing
 - Client-supplied item prices in `POST /api/orders` are honored **only** when the target restaurant has `is_eval = true` (or when `menuItemId` is omitted for eval restaurants). For standard restaurants, `menuItemId` is required and prices always come from `menu_items.price_paise`.

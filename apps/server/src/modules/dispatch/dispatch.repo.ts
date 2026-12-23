@@ -6,6 +6,18 @@ export interface LockedOrderForDispatch {
   status: string;
   rider_id: string | null;
   ready_at: Date | null;
+  dropoff_lat: number;
+  dropoff_lng: number;
+  restaurant_lat: number | null;
+  restaurant_lng: number | null;
+}
+
+export interface RiderReadyOrderRow {
+  id: string;
+  restaurant_id: string;
+  status: string;
+  dropoff_lat: number;
+  dropoff_lng: number;
   restaurant_lat: number | null;
   restaurant_lng: number | null;
 }
@@ -14,6 +26,7 @@ export class DispatchRepo {
   async lockOrderForDispatch(db: DbClient, orderId: string): Promise<LockedOrderForDispatch | null> {
     const res = await db.query<LockedOrderForDispatch>(
       `SELECT o.id, o.restaurant_id, o.status, o.rider_id, o.ready_at,
+              o.dropoff_lat, o.dropoff_lng,
               r.lat AS restaurant_lat, r.lng AS restaurant_lng
        FROM orders o
        JOIN users r ON r.id = o.restaurant_id
@@ -22,6 +35,18 @@ export class DispatchRepo {
       [orderId]
     );
     return res.rows[0] ?? null;
+  }
+
+  async getRiderReadyOrdersForBatching(db: DbClient, riderId: string): Promise<RiderReadyOrderRow[]> {
+    const res = await db.query<RiderReadyOrderRow>(
+      `SELECT o.id, o.restaurant_id, o.status, o.dropoff_lat, o.dropoff_lng,
+              r.lat AS restaurant_lat, r.lng AS restaurant_lng
+       FROM orders o
+       JOIN users r ON r.id = o.restaurant_id
+       WHERE o.rider_id = $1 AND o.status = 'READY'`,
+      [riderId]
+    );
+    return res.rows;
   }
 
   async expireStalePendingOffersForOrder(db: DbClient, orderId: string): Promise<number> {

@@ -8,6 +8,7 @@ import type { MetricsRegistry } from "../../platform/metrics/metrics.js";
 import type { AppConfig } from "../../config.js";
 import { OrdersRepo } from "../orders/orders.repo.js";
 import { DispatchRepo } from "./dispatch.repo.js";
+import { evaluateBatchCandidate, type BatchOrderInfo } from "./dispatch.batching.js";
 
 export type DispatchOutcome =
   | { status: "offered"; offerId: string; riderId: string; radiusM: number; expiresAt: Date }
@@ -130,13 +131,61 @@ export class DispatchService {
           const stale = candidates.filter((id) => recentOffered.has(id));
           const orderedCandidates = [...fresh, ...stale];
 
-          // 4-6. Lock rider SKIP LOCKED -> separate load count -> insert offer
+          // 4-6. Lock rider SKIP LOCKED -> separate load count -> batching check -> insert offer
+          const candidateBatchInfo: BatchOrderInfo = {
+            orderId,
+            restaurantId: order.restaurant_id,
+            status: order.status,
+            restaurant: { lat: restLat, lng: restLng },
+            dropoff: { lat: order.dropoff_lat, lng: order.dropoff_lng },
+          };
+
+          // Prefer idle riders or route-compatible batched riders; only fall back to non-matching busy riders if none are available
+          let fallbackBusyCandidate: { userId: string } | null = null;
+
           for (const candidateId of orderedCandidates) {
             const rider = await this.repo.lockRiderSkipLocked(client, candidateId);
             if (!rider) continue;
 
             const load = await this.repo.countRiderLoad(client, rider.user_id);
             if (load >= rider.capacity) continue;
+
+            let batchedWithOrderId: string | null = null;
+            let addedDetourM: number | null = null;
+
+            if (this.config.BATCHING_ENABLED && load > 0) {
+              const existingReady = await this.repo.getRiderReadyOrdersForBatching(
+                client,
+                rider.user_id
+              );
+              const match = existingReady
+                .map((ex) => ({
+                  orderId: ex.id,
+                  decision: evaluateBatchCandidate(
+                    {
+                      orderId: ex.id,
+                      restaurantId: ex.restaurant_id,
+                      status: ex.status,
+                      restaurant: {
+                        lat: ex.restaurant_lat ?? restLat,
+                        lng: ex.restaurant_lng ?? restLng,
+                      },
+                      dropoff: { lat: ex.dropoff_lat, lng: ex.dropoff_lng },
+                    },
+                    candidateBatchInfo
+                  ),
+                }))
+                .find((m) => m.decision.eligible);
+
+              if (match && match.decision.eligible) {
+                batchedWithOrderId = match.orderId;
+                addedDetourM = match.decision.addedDetourM;
+              } else {
+                // Save as fallback only if no idle or route-compatible rider exists in this radius step
+                if (!fallbackBusyCandidate) fallbackBusyCandidate = { userId: rider.user_id };
+                continue;
+              }
+            }
 
             const offer = await this.repo.insertOffer(
               client,
@@ -149,6 +198,9 @@ export class DispatchService {
               rider_id: rider.user_id,
               radius_m: radiusM,
               expires_at: offer.expires_at.toISOString(),
+              ...(batchedWithOrderId
+                ? { batched: true, batched_with_order_id: batchedWithOrderId, added_detour_m: addedDetourM }
+                : {}),
             });
 
             chosenRadiusM = radiusM;
@@ -163,6 +215,35 @@ export class DispatchService {
               radiusM: chosenRadiusM,
               expiresAt: offer.expires_at,
             };
+          }
+
+          if (fallbackBusyCandidate) {
+            const rider = await this.repo.lockRiderSkipLocked(client, fallbackBusyCandidate.userId);
+            if (rider && (await this.repo.countRiderLoad(client, rider.user_id)) < rider.capacity) {
+              const offer = await this.repo.insertOffer(
+                client,
+                orderId,
+                rider.user_id,
+                this.config.OFFER_TIMEOUT_SECONDS
+              );
+              await this.ordersRepo.insertEvent(client, orderId, "OFFER_CREATED", null, {
+                offer_id: offer.id,
+                rider_id: rider.user_id,
+                radius_m: radiusM,
+                expires_at: offer.expires_at.toISOString(),
+              });
+              chosenRadiusM = radiusM;
+              if (order.ready_at) {
+                timeToOfferMs = Math.max(0, Date.now() - order.ready_at.getTime());
+              }
+              return {
+                status: "offered" as const,
+                offerId: offer.id,
+                riderId: rider.user_id,
+                radiusM: chosenRadiusM,
+                expiresAt: offer.expires_at,
+              };
+            }
           }
         }
 
