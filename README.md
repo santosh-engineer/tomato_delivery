@@ -69,7 +69,7 @@ Local automated checks:
 - `npm run lint` — 0 errors, 0 warnings (`no-explicit-any: error`)
 - `npm run typecheck` — 0 errors (server + web, strict TypeScript)
 - `npm run build` — production Vite + TypeScript builds green
-- `npm run test:unit` — 4/4 files, 13/13 tests passed (exhaustive state machine matrix, raw-byte HMAC signatures, ETA engine, deterministic delay rules)
+- `npm run test:unit` — 5/5 files, 19/19 tests passed (exhaustive state machine matrix, raw-byte HMAC signatures, ETA engine, deterministic delay rules, route-aware batching)
 
 Live Railway contract smoke test (`https://tomato-live-production-8abb816a.up.railway.app`):
 - `GET /health`, `GET /ready` (`postgres: ok`, `redis: ok`), `GET /docs/`, `GET /` — all `200`
@@ -77,7 +77,13 @@ Live Railway contract smoke test (`https://tomato-live-production-8abb816a.up.ra
 - Unpaid `PLACED -> ACCEPTED` blocked (`409`)
 - Webhooks: forged (`401`), stale timestamp (`400`), amount mismatch (`409` rolled back), valid (`200`), replay (`200 {"ok":true,"duplicate":true}`)
 - AI support: wrong owner (`403`), grounded response (`status: PLACED`, `delay_reason: ON_TIME`, `source: template`), off-topic polite refusal
-- Live SSE (`GET /api/orders/:id/track`): `200`, real `event: status` received immediately over HTTPS
+- Live SSE (`GET /api/orders/:id/track`): `200`, verified all three event types (`status: true`, `location: true`, `eta: true`) streamed over HTTPS
+- AI support (`POST /api/support/ask`): live Gemini (`gemini-3.5-flash-lite`) returning `source: "llm"` with grounded `status`, `delay_reason`, and `eta_seconds`
+- Phase 9 bonus features (all live):
+  - **Rate limiting:** `@fastify/rate-limit` with high global allowance and strict auth/support limits (no 429s during 100-rider tests)
+  - **Surge-aware dispatch:** `SURGE_ENABLED=true` widens search radius in steps up to `DISPATCH_MAX_RADIUS_M` and prioritizes oldest READY orders
+  - **Route-aware batching:** `BATCHING_ENABLED=true` batches compatible READY orders (restaurant ≤ 500 m, dropoff ≤ 1.5 km, added detour ≤ 1.8 km) while respecting capacity (`batched: true, added_detour_m: 246` verified live)
+- Post-batching live 100-order, 40-rider regression simulation (`30s`): **100/100 accepted**, **119 double-accept replays**, **5 ignored offers**, **0 ping errors**, **0 violations** (`p50 = 1460 ms`, `p95 = 2537 ms`)
 - Admin ops (`GET /api/ops/delays`): non-admin rejected (`403`)
 
 Live 300-order, 100-rider simulation (`scripts/simulate.ts`, `capacity=4`, 1m24s elapsed):
