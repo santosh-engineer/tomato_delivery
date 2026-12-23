@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LogOut, Moon, Sun } from "lucide-react";
+import { Flame, LogOut, Moon, Sun } from "lucide-react";
 import { apiRequest } from "./lib/api";
 import type { User } from "./lib/types";
 import { OfflineBanner } from "./components/States";
@@ -73,39 +73,51 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-[#FAFAF9] dark:bg-[#0C0A09] text-espresso dark:text-stone-100">
       {!online ? <OfflineBanner /> : null}
 
-      <header className="sticky top-0 z-30 border-b border-stone-200 dark:border-stone-800 bg-white/90 dark:bg-stone-950/90 backdrop-blur">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="h-9 w-9 rounded-xl bg-tomato-600 text-white font-black flex items-center justify-center shadow-sm">
-              T
+      <header className="sticky top-0 z-30 border-b border-[#E7E5E4] dark:border-[#292524] bg-[#FAFAF9]/90 dark:bg-[#0C0A09]/90 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="h-9 w-9 rounded-xl bg-tomato-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Flame className="h-5 w-5" strokeWidth={2.2} />
             </span>
-            <span className="font-extrabold text-lg tracking-tight">
-              Tomato <span className="text-tomato-600">Live</span>
+            <span className="font-bold text-[17px] tracking-tight truncate">
+              Tomato Live
             </span>
+            {user ? (
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full bg-[#F5F5F4] dark:bg-[#1C1917] border border-[#E7E5E4] dark:border-[#292524] text-stone-600 dark:text-stone-300 capitalize">
+                {user.role} Workspace
+              </span>
+            ) : null}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {!user ? (
+              <span className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-900/70 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                Dispatch Engine Operational
+              </span>
+            ) : null}
+
             <button
               type="button"
               aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
               onClick={() => setDark((d) => !d)}
-              className="h-10 w-10 rounded-xl flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+              className="h-10 w-10 rounded-xl border border-transparent hover:border-[#E7E5E4] dark:hover:border-[#292524] hover:bg-white dark:hover:bg-[#1C1917] flex items-center justify-center text-stone-600 dark:text-stone-300 transition-colors"
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
             {user ? (
               <>
-                <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-stone-100 dark:bg-stone-800 capitalize">
-                  {user.name} • {user.role}
+                <span className="hidden md:inline-flex items-center text-xs font-medium text-stone-600 dark:text-stone-400 px-2">
+                  {user.name}
                 </span>
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="tomato-btn-secondary text-xs min-h-[40px] px-3"
+                  className="tomato-btn-secondary text-xs min-h-[40px] px-3.5"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   Sign out
@@ -116,9 +128,9 @@ export function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {checkingSession ? (
-          <div className="py-20 text-center text-sm text-stone-500">Restoring session...</div>
+          <div className="py-24 text-center text-sm text-stone-500">Restoring session...</div>
         ) : !token || !user ? (
           <AuthScreen onAuthenticated={handleAuthenticated} />
         ) : user.role === "customer" ? (
@@ -132,8 +144,8 @@ export function App() {
         )}
       </main>
 
-      <footer className="border-t border-stone-200 dark:border-stone-800 py-4 px-4 text-center text-xs text-stone-500">
-        Tomato Live — Built for India AI Open 2026 (Backend Engineering Track)
+      <footer className="border-t border-[#E7E5E4] dark:border-[#292524] py-4 px-4 text-center text-xs text-stone-500 dark:text-stone-400">
+        Tomato Live · Real-Time Hyperlocal Dispatch Platform · India AI Open 2026
       </footer>
     </div>
   );

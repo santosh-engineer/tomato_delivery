@@ -20,3 +20,19 @@ Real bugs encountered while building and testing Tomato Live, root causes, and f
 - **Symptom (found testing live):** After configuring `LLM_PROVIDER=gemini` with `gemini-2.0-flash`, `POST /api/support/ask` gracefully fell back to `source: "template"`. Probing the API returned HTTP `404` stating `gemini-2.0-flash` and `gemini-2.5-flash` are no longer available to new users.
 - **Fix:** Updated the default model and Railway `LLM_MODEL` to `gemini-3.5-flash-lite`, which responds with HTTP `200` and strict JSON matching `llmAnswerSchema`.
 - **Verified:** Live `POST /api/support/ask` on Railway returned `source: "llm"`.
+
+## 5. Dispatch Queue Retry Storm Under Backlog (`dispatch.service.ts`, `dispatch.worker.ts`, `queues.ts`)
+- **Symptom (audit report, 23 Dec 2026):** Live offer latency regressed from `p50 = 381 ms / p95 = 855 ms` (clean DB) to `p50 = 11,836 ms / p95 = 17,656 ms` (10 s first offer, one > 15 s timeout). `GET /api/ops/overview` revealed **`reconciler_reenqueued: 3369`** for only **8** dead unassignable `READY` orders (`NO_RIDER_AVAILABLE`).
+- **Root causes:**
+  1. `reconcileStrandedOrders()` used a unique per-second `jobId` (`reconcile-${orderId}-${sec}`) and reset `attempt: 0`, defeating BullMQ deduplication.
+  2. When `dispatchOrder()` returned `no_candidate`, the worker spawned a new child job with a unique `Date.now()` `jobId`, creating an unbounded branching retry storm competing in the same FIFO queue ahead of fresh `READY` orders.
+  3. `drainOutboxBatch()` published sequentially on a 500 ms timer without an immediate post-commit wake-up.
+  4. `dispatchOrder()` did not log `ready_to_offer_ms`, `queue_wait_ms`, `tx_ms`, or `attempt`.
+- **Fix (without weakening any lock, unique index, or capacity check):**
+  - Enforced one deterministic BullMQ `jobId` (`dispatch-${orderId}`) per order across outbox, expiry, and reconciler.
+  - Replaced child retry spawning with BullMQ `job.updateData()` + `job.changePriority()` + `job.moveToDelayed()` (`DelayedError`) and capped exponential backoff (`1s → 2s → 4s → 8s → 16s → 32s → 60s`).
+  - Added BullMQ priority (`fresh: 1`, `retry: 10`) so backlog orders never sit ahead of new `READY` orders.
+  - Made `reconcileStrandedOrders()` check existing job state and skip any order that already has a `waiting`, `active`, `delayed`, or `prioritized` job.
+  - Added immediate post-commit `wakeOutbox()` trigger and parallelized outbox publishing (`Promise.allSettled`), raised worker concurrency (`20` dispatch / `16` expiry), and cached surge counts for 2 s.
+  - Added structured timing logs (`ready_to_offer_ms`, `queue_wait_ms`, `tx_ms`, `attempt`, `radius_m`, `candidates_checked`).
+  - Added backlog unit tests (`tests/unit/dispatch-backoff.test.ts`) and integration backlog latency test (`tests/integration/api-e2e.test.ts`).

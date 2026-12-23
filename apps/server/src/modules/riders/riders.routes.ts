@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { makeAuthGuard, requireUser, type JwtService } from "../../platform/auth/jwt.js";
 import type { RidersService } from "./riders.service.js";
@@ -8,6 +9,28 @@ import {
   riderOfferParamSchema,
   riderOnlineSchema,
 } from "./riders.schema.js";
+
+const offersResponseSchema = z.object({
+  offers: z.array(
+    z.object({
+      offer_id: z.string().uuid(),
+      order_id: z.string().uuid(),
+      expires_at: z.string(),
+      restaurant_name: z.string(),
+      restaurant_location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
+      dropoff: z.object({ lat: z.number(), lng: z.number() }),
+      total: z.number(),
+    })
+  ),
+});
+
+const acceptOfferResponseSchema = z.object({
+  status: z.literal("accepted"),
+  offer_id: z.string().uuid(),
+  order_id: z.string().uuid(),
+  rider_id: z.string().uuid(),
+  replayed: z.boolean(),
+});
 
 export interface RidersRoutesDeps {
   ridersService: RidersService;
@@ -28,6 +51,7 @@ export const ridersRoutes: FastifyPluginAsync<RidersRoutesDeps> = async (fastify
         security: [{ bearerAuth: [] }],
         params: riderIdParamSchema,
         body: locationPingSchema,
+        response: { 204: z.undefined().describe("No Content — location recorded in Redis GEO") },
       },
     },
     async (request, reply) => {
@@ -47,6 +71,7 @@ export const ridersRoutes: FastifyPluginAsync<RidersRoutesDeps> = async (fastify
         security: [{ bearerAuth: [] }],
         params: riderIdParamSchema,
         body: riderOnlineSchema,
+        response: { 200: z.object({ online: z.boolean() }) },
       },
     },
     async (request) => {
@@ -70,6 +95,7 @@ export const ridersRoutes: FastifyPluginAsync<RidersRoutesDeps> = async (fastify
         summary: "List active pending offers for a rider",
         security: [{ bearerAuth: [] }],
         params: riderIdParamSchema,
+        response: { 200: offersResponseSchema },
       },
     },
     async (request) => {
@@ -87,6 +113,7 @@ export const ridersRoutes: FastifyPluginAsync<RidersRoutesDeps> = async (fastify
         summary: "Accept a pending delivery offer atomically",
         security: [{ bearerAuth: [] }],
         params: riderOfferParamSchema,
+        response: { 200: acceptOfferResponseSchema },
       },
     },
     async (request) => {
@@ -104,6 +131,27 @@ export const ridersRoutes: FastifyPluginAsync<RidersRoutesDeps> = async (fastify
         summary: "Get rider online status, capacity, and active deliveries",
         security: [{ bearerAuth: [] }],
         params: riderIdParamSchema,
+        response: {
+          200: z.object({
+            rider_id: z.string().uuid(),
+            capacity: z.number().int(),
+            online: z.boolean(),
+            location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
+            active_deliveries: z.array(
+              z.object({
+                id: z.string().uuid(),
+                status: z.string(),
+                total: z.number(),
+                restaurant_name: z.string(),
+                restaurant_location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
+                customer_name: z.string(),
+                dropoff: z.object({ lat: z.number(), lng: z.number() }),
+                ready_at: z.string().nullable(),
+                picked_up_at: z.string().nullable(),
+              })
+            ),
+          }),
+        },
       },
     },
     async (request) => {

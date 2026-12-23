@@ -47,6 +47,7 @@ import { opsRoutes } from "./modules/ops/ops.routes.js";
 export interface AppContext {
   app: FastifyInstance<RawServerDefault, IncomingMessage, ServerResponse, Logger>;
   authService: AuthService;
+  ordersService: OrdersService;
   dispatchService: DispatchService;
   trackingService: TrackingService;
   metrics: MetricsRegistry;
@@ -248,5 +249,5 @@ export async function buildApp(deps: {
     sendError(reply, request, 404, "NOT_FOUND", `Route ${request.method} ${request.url} not found`);
   });
 
-  return { app, authService, dispatchService, trackingService, metrics };
+  return { app, authService, ordersService, dispatchService, trackingService, metrics };
 }

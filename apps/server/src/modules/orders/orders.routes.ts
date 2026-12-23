@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { makeAuthGuard, requireUser, type JwtService } from "../../platform/auth/jwt.js";
 import { Errors } from "../../platform/errors/app-error.js";
@@ -8,6 +9,42 @@ import {
   orderIdParamSchema,
   updateOrderStatusSchema,
 } from "./orders.schema.js";
+import { ORDER_STATUSES } from "./orders.state.js";
+
+const orderResponseSchema = z.object({
+  id: z.string().uuid(),
+  customer_id: z.string().uuid(),
+  restaurant_id: z.string().uuid(),
+  rider_id: z.string().uuid().nullable(),
+  status: z.enum(ORDER_STATUSES),
+  total: z.number(),
+  dropoff: z.object({ lat: z.number(), lng: z.number() }),
+  paid_at: z.string().nullable(),
+  refund_required: z.boolean(),
+  accepted_at: z.string().nullable(),
+  ready_at: z.string().nullable(),
+  picked_up_at: z.string().nullable(),
+  delivered_at: z.string().nullable(),
+  cancelled_at: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  restaurant_name: z.string().optional(),
+  restaurant_location: z.object({ lat: z.number(), lng: z.number() }).nullable().optional(),
+  restaurant_prep_minutes: z.number().optional(),
+  customer_name: z.string().optional(),
+  rider_name: z.string().nullable().optional(),
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        menuItemId: z.string().uuid().nullable(),
+        name: z.string(),
+        qty: z.number().int(),
+        price: z.number(),
+      })
+    )
+    .optional(),
+});
 
 export interface OrdersRoutesDeps {
   ordersService: OrdersService;
@@ -26,7 +63,14 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesDeps> = async (fastify
         tags: ["Orders"],
         summary: "Create a new order (requires Idempotency-Key header)",
         security: [{ bearerAuth: [] }],
+        headers: z.object({
+          "idempotency-key": z.string().min(1).max(200).optional(),
+        }).passthrough(),
         body: createOrderSchema,
+        response: {
+          200: orderResponseSchema,
+          201: orderResponseSchema,
+        },
       },
     },
     async (request, reply) => {
@@ -53,6 +97,9 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesDeps> = async (fastify
         tags: ["Orders"],
         summary: "List orders scoped to the authenticated user's role",
         security: [{ bearerAuth: [] }],
+        response: {
+          200: z.object({ orders: z.array(orderResponseSchema) }),
+        },
       },
     },
     async (request) => {
@@ -70,6 +117,7 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesDeps> = async (fastify
         summary: "Get order details including id, status, and total",
         security: [{ bearerAuth: [] }],
         params: orderIdParamSchema,
+        response: { 200: orderResponseSchema },
       },
     },
     async (request) => {
@@ -88,6 +136,7 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesDeps> = async (fastify
         security: [{ bearerAuth: [] }],
         params: orderIdParamSchema,
         body: updateOrderStatusSchema,
+        response: { 200: orderResponseSchema },
       },
     },
     async (request) => {
@@ -105,6 +154,19 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesDeps> = async (fastify
         summary: "Get chronological event timeline for an order",
         security: [{ bearerAuth: [] }],
         params: orderIdParamSchema,
+        response: {
+          200: z.object({
+            events: z.array(
+              z.object({
+                id: z.string(),
+                type: z.string(),
+                actor_id: z.string().nullable(),
+                at: z.string(),
+                data: z.record(z.unknown()),
+              })
+            ),
+          }),
+        },
       },
     },
     async (request) => {

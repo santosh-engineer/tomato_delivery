@@ -1,9 +1,10 @@
-import { Worker } from "bullmq";
+import { DelayedError, Worker } from "bullmq";
 import type { Logger } from "pino";
 import type { DbPool } from "../../platform/db/pool.js";
 import { withTransaction } from "../../platform/db/pool.js";
 import { createRedisClient } from "../../platform/redis/redis.js";
 import {
+  DISPATCH_PRIORITY,
   QUEUE_NAMES,
   type AppQueues,
   type DispatchJobData,
@@ -14,6 +15,7 @@ import type { TrackingService } from "../tracking/tracking.service.js";
 import type { DispatchService } from "./dispatch.service.js";
 
 export interface BackgroundRuntime {
+  wakeOutbox: () => void;
   stop: () => Promise<void>;
 }
 
@@ -36,21 +38,28 @@ export function startBackgroundRuntime(deps: {
 
   const dispatchWorker = new Worker<DispatchJobData>(
     QUEUE_NAMES.dispatch,
-    async (job) => {
+    async (job, token) => {
       const attempt = job.data.attempt ?? 0;
-      const result = await deps.dispatchService.dispatchOrder(job.data.orderId, attempt);
+      const result = await deps.dispatchService.dispatchOrder(
+        job.data.orderId,
+        attempt,
+        job.data.enqueuedAt
+      );
       if (result.status === "no_candidate") {
-        await deps.queues.dispatchQueue.add(
-          "dispatch-order",
-          { orderId: job.data.orderId, attempt: attempt + 1 },
-          {
-            delay: result.retryDelayMs,
-            jobId: `dispatch-retry-${job.data.orderId}-${attempt + 1}-${Date.now()}`,
-          }
-        );
+        // Move THIS SAME deduplicated job to delayed state with capped exponential backoff.
+        // Never spawns a branching retry tree or competes with fresh priority-1 orders.
+        await job.updateData({
+          ...job.data,
+          attempt: attempt + 1,
+          isRetry: true,
+          enqueuedAt: Date.now() + result.retryDelayMs,
+        });
+        await job.changePriority({ priority: DISPATCH_PRIORITY.retry });
+        await job.moveToDelayed(Date.now() + result.retryDelayMs, token);
+        throw new DelayedError();
       }
     },
-    { connection: dispatchConn, concurrency: 12 }
+    { connection: dispatchConn, concurrency: 20 }
   );
 
   const expiryWorker = new Worker<OfferExpiryJobData>(
@@ -58,7 +67,7 @@ export function startBackgroundRuntime(deps: {
     async (job) => {
       await deps.dispatchService.expireOffer(job.data.offerId, job.data.orderId);
     },
-    { connection: expiryConn, concurrency: 12 }
+    { connection: expiryConn, concurrency: 16 }
   );
 
   dispatchWorker.on("failed", (job, err) => {
@@ -69,8 +78,13 @@ export function startBackgroundRuntime(deps: {
   });
 
   let outboxBusy = false;
-  const outboxTimer = setInterval(async () => {
-    if (outboxBusy) return;
+  let outboxQueuedAgain = false;
+
+  const runOutbox = async () => {
+    if (outboxBusy) {
+      outboxQueuedAgain = true;
+      return;
+    }
     outboxBusy = true;
     try {
       await drainOutboxBatch(deps.pool, deps.dispatchService, deps.trackingService, deps.logger);
@@ -78,8 +92,14 @@ export function startBackgroundRuntime(deps: {
       deps.logger.error({ err }, "Outbox poll failed");
     } finally {
       outboxBusy = false;
+      if (outboxQueuedAgain) {
+        outboxQueuedAgain = false;
+        setImmediate(() => void runOutbox());
+      }
     }
-  }, deps.config.OUTBOX_POLL_INTERVAL_MS);
+  };
+
+  const outboxTimer = setInterval(() => void runOutbox(), deps.config.OUTBOX_POLL_INTERVAL_MS);
 
   let reconcileBusy = false;
   const reconcilerTimer = setInterval(async () => {
@@ -108,6 +128,9 @@ export function startBackgroundRuntime(deps: {
   }, deps.config.SWEEPER_INTERVAL_MS);
 
   return {
+    wakeOutbox: () => {
+      setImmediate(() => void runOutbox());
+    },
     stop: async () => {
       clearInterval(outboxTimer);
       clearInterval(reconcilerTimer);
@@ -124,8 +147,7 @@ async function drainOutboxBatch(
   trackingService: TrackingService,
   logger: Logger
 ): Promise<void> {
-  // Claim a batch in a fast transaction, then release the connection BEFORE
-  // calling Redis/BullMQ or buildSnapshot (prevents holding a DB lock while borrowing another pool conn).
+  // Claim batch in a short tx and release the DB connection BEFORE calling Redis/BullMQ
   const rows = await withTransaction(pool, async (client) => {
     const res = await client.query<OutboxRow>(
       `SELECT id::text, topic, payload
@@ -147,26 +169,33 @@ async function drainOutboxBatch(
 
   if (rows.length === 0) return;
 
+  // Publish concurrently (dispatch.order and order.status are both idempotent)
   const publishedIds: string[] = [];
-  for (const row of rows) {
-    try {
-      const orderId = typeof row.payload.orderId === "string" ? row.payload.orderId : null;
-      if (row.topic === "dispatch.order" && orderId) {
-        await dispatchService.enqueueDispatch(orderId, `outbox-${row.id}`);
-      } else if (row.topic === "order.status" && orderId) {
-        await trackingService.publishTrackingUpdate(orderId);
+  await Promise.allSettled(
+    rows.map(async (row) => {
+      try {
+        const orderId = typeof row.payload.orderId === "string" ? row.payload.orderId : null;
+        if (row.topic === "dispatch.order" && orderId) {
+          await dispatchService.enqueueDispatch(orderId, {
+            isRetry: false,
+            attempt: 0,
+            forceReplaceDone: true,
+          });
+        } else if (row.topic === "order.status" && orderId) {
+          await trackingService.publishTrackingUpdate(orderId);
+        }
+        publishedIds.push(row.id);
+      } catch (err) {
+        logger.error({ outboxId: row.id, topic: row.topic, err }, "Failed to publish outbox row");
+        await pool
+          .query("UPDATE outbox SET last_error = $2 WHERE id = $1::bigint", [
+            row.id,
+            err instanceof Error ? err.message : String(err),
+          ])
+          .catch(() => {});
       }
-      publishedIds.push(row.id);
-    } catch (err) {
-      logger.error({ outboxId: row.id, topic: row.topic, err }, "Failed to publish outbox row");
-      await pool
-        .query("UPDATE outbox SET last_error = $2 WHERE id = $1::bigint", [
-          row.id,
-          err instanceof Error ? err.message : String(err),
-        ])
-        .catch(() => {});
-    }
-  }
+    })
+  );
 
   if (publishedIds.length > 0) {
     await pool.query("UPDATE outbox SET published_at = now() WHERE id = ANY($1::bigint[])", [

@@ -74,11 +74,17 @@ export function formatOrderWithContext(order: OrderWithContextRow, items?: Order
 }
 
 export class OrdersService {
+  private onOutboxWrite: (() => void) | null = null;
+
   constructor(
     private readonly pool: DbPool,
     private readonly redis: RedisClient,
     private readonly repo: OrdersRepo
   ) {}
+
+  setOutboxWakeup(fn: () => void): void {
+    this.onOutboxWrite = fn;
+  }
 
   async createOrder(actor: AuthUser, idempotencyKey: string, input: CreateOrderInput) {
     if (actor.role !== "customer") {
@@ -269,6 +275,9 @@ export class OrdersService {
     ) {
       await this.syncRiderActiveOrdersCache(result.rider_id);
     }
+
+    // Wake outbox publisher immediately after commit so READY orders dispatch in milliseconds
+    this.onOutboxWrite?.();
 
     const items = await this.repo.getItemsByOrderId(this.pool, result.id);
     return formatOrder(result, items);

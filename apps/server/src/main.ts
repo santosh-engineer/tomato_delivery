@@ -21,7 +21,7 @@ async function main(): Promise<void> {
   const migrationsDir = resolve(process.cwd(), "db/migrations");
   await runMigrations(pool, migrationsDir, logger);
 
-  const { app, authService, dispatchService, trackingService } = await buildApp({
+  const { app, authService, ordersService, dispatchService, trackingService } = await buildApp({
     config,
     pool,
     redis,
@@ -47,6 +47,10 @@ async function main(): Promise<void> {
         logger,
       })
     : null;
+
+  if (background) {
+    ordersService.setOutboxWakeup(background.wakeOutbox);
+  }
 
   if (shouldRunApi) {
     await app.listen({ port: config.PORT, host: config.HOST });

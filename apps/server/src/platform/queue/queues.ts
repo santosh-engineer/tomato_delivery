@@ -6,9 +6,16 @@ export const QUEUE_NAMES = {
   offerExpiry: "tomato-offer-expiry",
 } as const;
 
+export const DISPATCH_PRIORITY = {
+  fresh: 1,
+  retry: 10,
+} as const;
+
 export interface DispatchJobData {
   orderId: string;
   attempt?: number;
+  enqueuedAt?: number;
+  isRetry?: boolean;
 }
 
 export interface OfferExpiryJobData {
@@ -22,14 +29,23 @@ export interface AppQueues {
   close: () => Promise<void>;
 }
 
+export function dispatchJobId(orderId: string): string {
+  return `dispatch-${orderId}`;
+}
+
+export function computeBackoffDelayMs(attempt: number): number {
+  const safeAttempt = Math.max(0, Math.min(attempt, 10));
+  return Math.min(60_000, 1000 * Math.pow(2, safeAttempt));
+}
+
 export function createQueues(bullConnection: RedisClient): AppQueues {
   const dispatchQueue = new Queue<DispatchJobData>(QUEUE_NAMES.dispatch, {
     connection: bullConnection,
     defaultJobOptions: {
-      attempts: 10,
+      attempts: 5,
       backoff: { type: "exponential", delay: 500 },
       removeOnComplete: { count: 1000, age: 3600 },
-      removeOnFail: { count: 2000, age: 86400 },
+      removeOnFail: { count: 1000, age: 3600 },
     },
   });
 
@@ -39,7 +55,7 @@ export function createQueues(bullConnection: RedisClient): AppQueues {
       attempts: 5,
       backoff: { type: "exponential", delay: 500 },
       removeOnComplete: { count: 1000, age: 3600 },
-      removeOnFail: { count: 2000, age: 86400 },
+      removeOnFail: { count: 1000, age: 3600 },
     },
   });
 

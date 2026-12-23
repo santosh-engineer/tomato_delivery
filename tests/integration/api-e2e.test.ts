@@ -532,4 +532,82 @@ describe.skipIf(!hasInfra)("Tomato Live integration suite (real PostgreSQL + Red
     expect(opsDelays.statusCode).toBe(200);
     expect(typeof opsDelays.json<{ total_delayed: number }>().total_delayed).toBe("number");
   });
+
+  it("dispatches a brand-new READY order quickly even behind a backlog of unassignable orders", async () => {
+    await redis.del(REDIS_KEYS.ridersGeo, REDIS_KEYS.ridersSeen);
+
+    // 1. Create 10 unassignable READY orders in a remote zone with ZERO riders nearby
+    const remoteActors = (
+      await ctx.app.inject({
+        method: "POST",
+        url: "/api/eval/actors",
+        payload: { riders: 0, restaurants: 2, customers: 2, near: { lat: 28.61, lng: 77.2 }, rider_capacity: 2 },
+      })
+    ).json<{
+      restaurants: Array<{ id: string; token: string }>;
+      customers: Array<{ id: string; token: string }>;
+    }>();
+
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        createPaidReadyOrder(
+          remoteActors.customers[i % 2]!.token,
+          remoteActors.restaurants[i % 2]!.id,
+          remoteActors.restaurants[i % 2]!.token
+        )
+      )
+    );
+
+    // Trigger reconciler multiple times and assert BullMQ never multiplies jobs beyond 1 per order
+    await ctx.dispatchService.reconcileStrandedOrders();
+    await ctx.dispatchService.reconcileStrandedOrders();
+    await ctx.dispatchService.reconcileStrandedOrders();
+    const counts = await queues.dispatchQueue.getJobCounts("waiting", "delayed", "active", "prioritized");
+    const totalPending =
+      (counts.waiting ?? 0) +
+      (counts.delayed ?? 0) +
+      (counts.active ?? 0) +
+      (counts.prioritized ?? 0);
+    expect(totalPending).toBeLessThanOrEqual(15); // strictly bounded, never branching
+
+    // 2. Now create a brand-new order in a zone WITH an online rider and measure time to offer
+    const liveActors = (
+      await ctx.app.inject({
+        method: "POST",
+        url: "/api/eval/actors",
+        payload: { riders: 1, restaurants: 1, customers: 1, near: { lat: 12.97, lng: 77.59 }, rider_capacity: 2 },
+      })
+    ).json<{
+      riders: Array<{ id: string; token: string }>;
+      restaurants: Array<{ id: string; token: string }>;
+      customers: Array<{ id: string; token: string }>;
+    }>();
+
+    const t0 = Date.now();
+    const freshOrder = await createPaidReadyOrder(
+      liveActors.customers[0]!.token,
+      liveActors.restaurants[0]!.id,
+      liveActors.restaurants[0]!.token
+    );
+
+    let offeredMs: number | null = null;
+    while (Date.now() - t0 < 5000) {
+      const offers = (
+        await ctx.app.inject({
+          method: "GET",
+          url: `/api/riders/${liveActors.riders[0]!.id}/offers`,
+          headers: { authorization: `Bearer ${liveActors.riders[0]!.token}` },
+        })
+      ).json<{ offers: Array<{ offer_id: string; order_id: string }> }>().offers;
+      if (offers.some((o) => o.order_id === freshOrder.id)) {
+        offeredMs = Date.now() - t0;
+        break;
+      }
+      await sleep(50);
+    }
+
+    expect(offeredMs).not.toBeNull();
+    expect(offeredMs!).toBeLessThan(3000);
+    await assertDispatchSqlInvariants();
+  });
 });

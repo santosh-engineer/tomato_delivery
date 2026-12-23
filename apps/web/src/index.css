@@ -6,6 +6,13 @@
 @layer base {
   html {
     font-family: "Inter", system-ui, -apple-system, sans-serif;
+    background-color: #fafaf9;
+    color: #111315;
+  }
+
+  html.dark {
+    background-color: #0c0a09;
+    color: #fafaf9;
   }
 
   .tabular-nums {
@@ -29,13 +36,25 @@
 }
 
 .tomato-btn-primary {
-  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-tomato-600 text-white font-semibold hover:bg-tomato-700 active:bg-tomato-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tomato-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-stone-950;
+  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-tomato-700 text-white text-sm font-semibold hover:bg-tomato-600 active:bg-tomato-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tomato-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-stone-950;
+}
+
+.tomato-btn-dark {
+  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-espresso text-white dark:bg-stone-100 dark:text-espresso text-sm font-semibold hover:bg-stone-800 dark:hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-stone-950;
 }
 
 .tomato-btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 text-stone-800 dark:text-stone-100 font-medium hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tomato-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-stone-950;
+  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-espresso dark:text-stone-100 text-sm font-medium hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tomato-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-stone-950;
 }
 
 .tomato-card {
-  @apply bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl shadow-sm;
+  @apply bg-white dark:bg-[#1C1917] border border-[#E7E5E4] dark:border-[#292524] rounded-2xl shadow-card dark:shadow-card-dark;
+}
+
+.tomato-surface-recessed {
+  @apply bg-[#F5F5F4] dark:bg-[#161412] border border-[#E7E5E4] dark:border-[#292524] rounded-2xl;
+}
+
+.tomato-input {
+  @apply w-full min-h-[44px] px-3.5 rounded-xl border border-[#E7E5E4] dark:border-[#292524] bg-white dark:bg-[#0C0A09] text-sm text-espresso dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-tomato-500/40 focus:border-tomato-600 transition-colors;
 }
