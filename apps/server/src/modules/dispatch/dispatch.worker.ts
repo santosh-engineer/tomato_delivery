@@ -124,45 +124,55 @@ async function drainOutboxBatch(
   trackingService: TrackingService,
   logger: Logger
 ): Promise<void> {
+  // Claim a batch in a fast transaction, then release the connection BEFORE
+  // calling Redis/BullMQ or buildSnapshot (prevents holding a DB lock while borrowing another pool conn).
   const rows = await withTransaction(pool, async (client) => {
     const res = await client.query<OutboxRow>(
       `SELECT id::text, topic, payload
        FROM outbox
        WHERE published_at IS NULL
+         AND attempts < 20
        ORDER BY id ASC
        LIMIT 50
        FOR UPDATE SKIP LOCKED`
     );
-    if (res.rows.length === 0) return [];
-
-    const processedIds: string[] = [];
-    for (const row of res.rows) {
-      try {
-        const orderId = typeof row.payload.orderId === "string" ? row.payload.orderId : null;
-        if (row.topic === "dispatch.order" && orderId) {
-          await dispatchService.enqueueDispatch(orderId, `outbox-${row.id}`);
-        } else if (row.topic === "order.status" && orderId) {
-          await trackingService.publishTrackingUpdate(orderId);
-        }
-        processedIds.push(row.id);
-      } catch (err) {
-        logger.error({ outboxId: row.id, topic: row.topic, err }, "Failed to publish outbox row");
-        await client.query(
-          "UPDATE outbox SET attempts = attempts + 1, last_error = $2 WHERE id = $1::bigint",
-          [row.id, err instanceof Error ? err.message : String(err)]
-        );
-      }
-    }
-
-    if (processedIds.length > 0) {
+    if (res.rows.length > 0) {
       await client.query(
-        "UPDATE outbox SET published_at = now() WHERE id = ANY($1::bigint[])",
-        [processedIds]
+        "UPDATE outbox SET attempts = attempts + 1 WHERE id = ANY($1::bigint[])",
+        [res.rows.map((r) => r.id)]
       );
     }
-
     return res.rows;
   });
+
+  if (rows.length === 0) return;
+
+  const publishedIds: string[] = [];
+  for (const row of rows) {
+    try {
+      const orderId = typeof row.payload.orderId === "string" ? row.payload.orderId : null;
+      if (row.topic === "dispatch.order" && orderId) {
+        await dispatchService.enqueueDispatch(orderId, `outbox-${row.id}`);
+      } else if (row.topic === "order.status" && orderId) {
+        await trackingService.publishTrackingUpdate(orderId);
+      }
+      publishedIds.push(row.id);
+    } catch (err) {
+      logger.error({ outboxId: row.id, topic: row.topic, err }, "Failed to publish outbox row");
+      await pool
+        .query("UPDATE outbox SET last_error = $2 WHERE id = $1::bigint", [
+          row.id,
+          err instanceof Error ? err.message : String(err),
+        ])
+        .catch(() => {});
+    }
+  }
+
+  if (publishedIds.length > 0) {
+    await pool.query("UPDATE outbox SET published_at = now() WHERE id = ANY($1::bigint[])", [
+      publishedIds,
+    ]);
+  }
 
   if (rows.length >= 50) {
     setImmediate(() => {

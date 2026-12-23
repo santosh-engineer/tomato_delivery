@@ -40,6 +40,18 @@ export const trackingRoutes: FastifyPluginAsync<TrackingRoutesDeps> = async (fas
       await deps.trackingService.assertCanTrack(user, orderId);
 
       // Hijack response to stream SSE cleanly without buffering
+      const allowedOrigins = deps.config.CORS_ORIGIN.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const reqOrigin = request.headers.origin;
+      const allowOrigin =
+        reqOrigin &&
+        (allowedOrigins.includes("*") ||
+          allowedOrigins.includes(reqOrigin) ||
+          deps.config.NODE_ENV !== "production")
+          ? reqOrigin
+          : allowedOrigins[0] || "";
+
       reply.hijack();
       const raw = reply.raw;
       raw.writeHead(200, {
@@ -47,7 +59,7 @@ export const trackingRoutes: FastifyPluginAsync<TrackingRoutesDeps> = async (fas
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
-        "Access-Control-Allow-Origin": request.headers.origin || deps.config.CORS_ORIGIN || "*",
+        ...(allowOrigin ? { "Access-Control-Allow-Origin": allowOrigin, Vary: "Origin" } : {}),
       });
       raw.flushHeaders?.();
 
