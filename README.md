@@ -12,7 +12,7 @@ When food is marked ready, Tomato Live finds the nearest free online rider via R
 ## 3-Line Submission Summary
 Tomato Live is a production-grade hyperlocal food delivery dispatch backend and live tracking web app built with Fastify 5, TypeScript, PostgreSQL, Redis GEO/BullMQ, and React/Leaflet.
 When food is marked ready, an outbox-backed BullMQ worker assigns the nearest free online rider using `order -> rider FOR UPDATE SKIP LOCKED` locking, a partial unique pending-offer index, delayed expiry jobs, and a reconciler — with raw-byte HMAC payment webhooks, live SSE tracking/ETA, and grounded AI support.
-Deployed live on Railway (managed PostgreSQL + Redis); verified with a live 300-order, 100-rider simulation achieving 300/300 accepted orders, 433 parallel double-accept replays, 0 ping errors, and 0 violations (`p50 = 1188 ms`, `p95 = 5027 ms`).
+Deployed live on Railway (managed PostgreSQL + Redis); verified with a live 300-order, 100-rider simulation achieving 300/300 accepted orders, 319 parallel double-accept replays, 0 ping errors, and 0 violations (`p50 = 108 ms`, `p95 = 653 ms` server-side time to offer behind backlog).
 
 ## Demo Logins (non-admin)
 One-tap login buttons are provided on the sign-in screen (seeded via `npm run seed`):
@@ -47,10 +47,21 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for concurrency locks, scalin
 | `POST /api/support/ask` | Grounded AI order support |
 | `GET /docs` | Interactive OpenAPI 3.1 documentation |
 
+## Features & Product Polish
+- **Backend & Dispatch Engine:** Fastify 5, strict TypeScript, Zod validation + OpenAPI 3.1 (`/docs`), PostgreSQL (`FOR UPDATE SKIP LOCKED`, partial unique pending-offer index, transactional outbox), Redis GEO/BullMQ with deduplicated `dispatch-${orderId}` jobs, `fresh: 1` vs `retry: 10` priority queue, in-place `moveToDelayed` capped exponential backoff, immediate post-commit `wakeOutbox()`, reconciler, and offline rider sweeper.
+- **Bonus Features (all live):** Rate limiting (`@fastify/rate-limit`), surge-aware radius widening (`SURGE_ENABLED=true`), and route-aware order batching (`BATCHING_ENABLED=true`).
+- **Role-Based Frontend (Stitch-designed, light/dark themes):**
+  - **Customer:** Restaurant selector pills, signature menu cards, sticky Order Summary with persistent idempotency key, live tracking map (**CARTO Voyager / Dark Matter** with `VITE_CARTO_API_KEY` + Esri fallback), **Simulate Rider (Demo Mode)**, order history, and grounded AI Dispatch Assistant (`gemini-3.5-flash-lite`, ETA expressed in minutes).
+  - **Restaurant:** Kitchen Kanban board (`New Orders`, `Preparing`, `Ready`) plus full **Menu Management** tab (`POST / PATCH / DELETE /api/restaurants/:id/menu`, availability toggle, sold-out filtering).
+  - **Rider:** Online toggle, live route map, stats/earnings strip, **Use My GPS**, **Step Move (GPS)**, urgent offer cards with 30 s countdown bar, **Accept Delivery**, instant **Decline** (immediately re-dispatches to next rider), and recent completed trips.
+  - **Admin:** Live fleet counts, p50/p95 dispatch latency panels, order status grid, and deterministic delay breakdown (`GET /api/ops/delays`, `GET /api/ops/overview`).
+  - **All Roles:** Clickable profile modal (`PATCH /api/auth/me`) to edit name, coordinates, kitchen cuisine/prep time, and rider capacity.
+
 ## Local Setup
 
 ```bash
 cp .env.example .env
+# Optional: set LLM_PROVIDER=gemini + LLM_API_KEY and VITE_CARTO_API_KEY
 docker compose up --build
 ```
 
@@ -69,47 +80,43 @@ Local automated checks:
 - `npm run lint` — 0 errors, 0 warnings (`no-explicit-any: error`)
 - `npm run typecheck` — 0 errors (server + web, strict TypeScript)
 - `npm run build` — production Vite + TypeScript builds green
-- `npm run test:unit` — 5/5 files, 19/19 tests passed (exhaustive state machine matrix, raw-byte HMAC signatures, ETA engine, deterministic delay rules, route-aware batching)
+- `npm run test:unit` — 6/6 files, **22/22 tests passed** (exhaustive state machine matrix, raw-byte HMAC signatures, ETA engine, deterministic delay rules, route-aware batching, dispatch deduplication/priority/backoff)
 
-Live Railway contract smoke test (`https://tomato-live-production-8abb816a.up.railway.app`):
-- `GET /health`, `GET /ready` (`postgres: ok`, `redis: ok`), `GET /docs/`, `GET /` — all `200`
-- 5 concurrent identical `POST /api/orders` → `1× 201`, `4× 200`, 1 unique order; altered body with same key → `409`
-- Unpaid `PLACED -> ACCEPTED` blocked (`409`)
-- Webhooks: forged (`401`), stale timestamp (`400`), amount mismatch (`409` rolled back), valid (`200`), replay (`200 {"ok":true,"duplicate":true}`)
-- AI support: wrong owner (`403`), grounded response (`status: PLACED`, `delay_reason: ON_TIME`, `source: template`), off-topic polite refusal
-- Live SSE (`GET /api/orders/:id/track`): `200`, verified all three event types (`status: true`, `location: true`, `eta: true`) streamed over HTTPS
-- AI support (`POST /api/support/ask`): live Gemini (`gemini-3.5-flash-lite`) returning `source: "llm"` with grounded `status`, `delay_reason`, and `eta_seconds`
-- Phase 9 bonus features (all live):
-  - **Rate limiting:** `@fastify/rate-limit` with high global allowance and strict auth/support limits (no 429s during 100-rider tests)
-  - **Surge-aware dispatch:** `SURGE_ENABLED=true` widens search radius in steps up to `DISPATCH_MAX_RADIUS_M` and prioritizes oldest READY orders
-  - **Route-aware batching:** `BATCHING_ENABLED=true` batches compatible READY orders (restaurant ≤ 500 m, dropoff ≤ 1.5 km, added detour ≤ 1.8 km) while respecting capacity (`batched: true, added_detour_m: 246` verified live)
-- Post-batching live 100-order, 40-rider regression simulation (`30s`): **100/100 accepted**, **119 double-accept replays**, **5 ignored offers**, **0 ping errors**, **0 violations** (`p50 = 1460 ms`, `p95 = 2537 ms`)
-- Admin ops (`GET /api/ops/delays`): non-admin rejected (`403`)
+Final live E2E acceptance audit (`https://tomato-live-production-8abb816a.up.railway.app`): **`14/14 PASSED, 0 FAILED`**
+- `/health`, `/ready` (`postgres: ok`, `redis: ok`), `/docs/` (`200`), `/docs/json` (`200`, `24` paths with request/response schemas), `/` (`200`, watermark-free CARTO tiles, no OSM, no API Docs header link)
+- M1: admin self-registration blocked (`400`), register/login/`/me`/wrong password (`401`), RBAC guards (`401`/`403`)
+- M2: `8×` parallel `POST /api/orders` → `1× 201`, `7× 200`, `1` unique order; conflict (`409`); unpaid accept (`409`); illegal transitions (`409`); wrong restaurant/owner (`403`)
+- M3: Redis-only location ping (`204`), range validation (`400`), ownership (`403`), 60 s offline filter + sweeper
+- M4: fast dispatch behind dead backlog (`755 ms` client-observed), parallel double-accept (`200`/`200`), wrong rider (`403`), instant offer decline → re-dispatch verified live
+- M5: live SSE (`GET /api/orders/:id/track`) verified `status`, `location`, and `eta` events over HTTPS; wrong customer (`403`)
+- M6: webhooks — missing/forged/tampered bytes (`401`), stale timestamp (`400`), wrong-amount rollback (`409`), valid (`200`), replay (`duplicate: true`), cancelled (`refund_required: true`)
+- M7: live Gemini (`gemini-3.5-flash-lite`) returning `source: "llm"`, late-order `NO_RIDER_AVAILABLE`, ETA phrased in **minutes**, off-topic refusal, wrong owner (`403`), admin `/api/ops/delays`
+- Extra CRUD: `PATCH /api/auth/me` profile update and `POST / PATCH / DELETE /api/restaurants/:id/menu` (with `?includeUnavailable=true` owner filter) verified live
 
-Live 300-order, 100-rider simulation (`scripts/simulate.ts`, `capacity=4`, 1m24s elapsed):
+Post-fix live 300-order, 100-rider simulation (`scripts/simulate.ts`, `capacity=4`, 1m22s elapsed, run behind 9 dead unassignable `READY` orders):
 ```json
 {
   "orders_requested": 300,
   "orders_created": 300,
   "orders_accepted": 300,
-  "double_accept_replays": 433,
+  "double_accept_replays": 319,
   "ignored_offers": 15,
   "late_accept_conflicts": 0,
   "ping_errors": 0,
   "time_to_offer_ms": {
     "count": 300,
-    "p50": 1188,
-    "p95": 5027
+    "p50": 775,
+    "p95": 1267
   },
   "violations_count": 0
 }
 ```
 
-Server-side metrics (`GET /api/ops/overview` after 30 smoke + 300 full simulation orders):
-- `DELIVERED`: **330**, `unassigned_ready_orders`: **0**, `active_pending_offers`: **0**, `delayed_orders`: **0**
-- Server-side `time_to_offer_ms`: **p50 = 381 ms**, **p95 = 855 ms** (`338` offers created, `330` accepted, `8` expired & cleanly reassigned)
-- Server-side `time_to_accept_ms`: **p50 = 775 ms**, **p95 = 1943 ms**
-- `location_pings`: **1,540** (Redis GEO only), `reconciler_reenqueued`: **25**
+Server-side metrics (`GET /api/ops/overview` after the post-fix benchmark + 300-order run):
+- Cumulative `DELIVERED`: **1,124**, `active_pending_offers`: **0**
+- Server-side `time_to_offer_ms` (`407` offers): **p50 = 108 ms**, **p95 = 653 ms** *(down from `p50 = 11,836 ms`, `p95 = 17,656 ms` before the retry-storm fix)*
+- Server-side `time_to_accept_ms` (`403` accepts): **p50 = 695 ms**, **p95 = 1,337 ms**
+- `reconciler_reenqueued`: **7** *(down from `3,369` before deduplicating BullMQ job IDs)*
 
 Commands:
 
