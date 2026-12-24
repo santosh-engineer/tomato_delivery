@@ -12,6 +12,11 @@ COPY apps/ ./apps/
 COPY db/ ./db/
 COPY scripts/ ./scripts/
 
+ARG VITE_API_URL=""
+ARG VITE_CARTO_API_KEY=""
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_CARTO_API_KEY=$VITE_CARTO_API_KEY
+
 RUN npm run build
 
 # Stage 2: Minimal production runtime
