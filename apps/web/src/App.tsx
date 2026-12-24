@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Flame, LogOut, Moon, Sun } from "lucide-react";
+import { Flame, LogOut, Moon, Sun, UserCog } from "lucide-react";
 import { apiRequest } from "./lib/api";
 import type { User } from "./lib/types";
 import { OfflineBanner } from "./components/States";
+import { ProfileModal } from "./components/ProfileModal";
 import { AuthScreen } from "./features/auth/AuthScreen";
 import { CustomerPortal } from "./features/customer/CustomerPortal";
 import { RestaurantBoard } from "./features/restaurant/RestaurantBoard";
@@ -18,6 +19,7 @@ export function App() {
   const [checkingSession, setCheckingSession] = useState(Boolean(localStorage.getItem(STORAGE_TOKEN)));
   const [online, setOnline] = useState(navigator.onLine);
   const [dark, setDark] = useState(() => localStorage.getItem(STORAGE_THEME) === "dark");
+  const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -70,6 +72,7 @@ export function App() {
     localStorage.removeItem(STORAGE_TOKEN);
     setToken(null);
     setUser(null);
+    setProfileOpen(false);
   };
 
   return (
@@ -92,7 +95,7 @@ export function App() {
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {!user ? (
               <span className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-900/70 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -111,16 +114,22 @@ export function App() {
 
             {user ? (
               <>
-                <span className="hidden md:inline-flex items-center text-xs font-medium text-stone-600 dark:text-stone-400 px-2">
-                  {user.name}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(true)}
+                  aria-label="Edit profile details"
+                  className="tomato-btn-secondary text-xs min-h-[40px] px-3 max-w-[180px]"
+                >
+                  <UserCog className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{user.name}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="tomato-btn-secondary text-xs min-h-[40px] px-3.5"
+                  className="tomato-btn-secondary text-xs min-h-[40px] px-3"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Sign out
+                  <span className="hidden sm:inline">Sign out</span>
                 </button>
               </>
             ) : null}
@@ -136,13 +145,22 @@ export function App() {
         ) : user.role === "customer" ? (
           <CustomerPortal token={token} />
         ) : user.role === "restaurant" ? (
-          <RestaurantBoard token={token} />
+          <RestaurantBoard token={token} restaurantId={user.id} />
         ) : user.role === "rider" ? (
           <RiderConsole token={token} riderId={user.id} />
         ) : (
           <AdminDashboard token={token} />
         )}
       </main>
+
+      {profileOpen && token && user ? (
+        <ProfileModal
+          token={token}
+          user={user}
+          onClose={() => setProfileOpen(false)}
+          onUpdated={(nextUser) => setUser(nextUser)}
+        />
+      ) : null}
 
       <footer className="border-t border-[#E7E5E4] dark:border-[#292524] py-4 px-4 text-center text-xs text-stone-500 dark:text-stone-400">
         Tomato Live · Real-Time Hyperlocal Dispatch Platform · India AI Open 2026

@@ -8,10 +8,13 @@ import type { MetricsRegistry } from "../../platform/metrics/metrics.js";
 import { OrdersRepo } from "../orders/orders.repo.js";
 import { OrdersService, paiseToRupees } from "../orders/orders.service.js";
 import type { TrackingService } from "../tracking/tracking.service.js";
+import type { DispatchService } from "../dispatch/dispatch.service.js";
 import { RidersRepo } from "./riders.repo.js";
 import type { LocationPingInput } from "./riders.schema.js";
 
 export class RidersService {
+  private onOfferDeclined: ((orderId: string) => Promise<void>) | null = null;
+
   constructor(
     private readonly pool: DbPool,
     private readonly redis: RedisClient,
@@ -21,6 +24,12 @@ export class RidersService {
     private readonly trackingService: TrackingService,
     private readonly metrics: MetricsRegistry
   ) {}
+
+  setOfferDeclinedHook(fn: DispatchService["enqueueDispatch"]): void {
+    this.onOfferDeclined = async (orderId: string) => {
+      await fn(orderId, { isRetry: false, attempt: 0, forceReplaceDone: true });
+    };
+  }
 
   assertRiderSelf(actor: AuthUser, riderId: string): void {
     if (actor.role !== "rider" || actor.id !== riderId) {
@@ -209,6 +218,52 @@ export class RidersService {
       order_id: result.orderId,
       rider_id: actor.id,
       replayed: result.replayed,
+    };
+  }
+
+  async declineOffer(actor: AuthUser, riderId: string, offerId: string) {
+    this.assertRiderSelf(actor, riderId);
+
+    const lookup = await this.repo.findOfferById(this.pool, offerId);
+    if (!lookup) throw Errors.notFound("Offer not found");
+    if (lookup.rider_id !== actor.id) throw Errors.forbidden("Offer belongs to a different rider");
+
+    const declined = await withTransaction(this.pool, async (client) => {
+      const order = await this.ordersRepo.findByIdForUpdate(client, lookup.order_id);
+      if (!order) throw Errors.notFound("Order not found");
+      const offer = await this.repo.findOfferForUpdateWithClock(client, offerId);
+      if (!offer) throw Errors.notFound("Offer not found");
+      if (offer.rider_id !== actor.id) throw Errors.forbidden("Offer belongs to a different rider");
+
+      if (offer.state !== "PENDING") {
+        throw Errors.conflict("OFFER_EXPIRED", "Offer is no longer pending");
+      }
+
+      await client.query(
+        "UPDATE offers SET state = 'CANCELLED', responded_at = now() WHERE id = $1",
+        [offer.id]
+      );
+      await this.ordersRepo.insertEvent(client, order.id, "OFFER_DECLINED", actor.id, {
+        offer_id: offer.id,
+        rider_id: actor.id,
+      });
+
+      return {
+        orderId: order.id,
+        offerId: offer.id,
+        shouldRedispatch: order.status === "READY" && order.rider_id === null,
+      };
+    });
+
+    this.metrics.offersCancelled += 1;
+    if (declined.shouldRedispatch && this.onOfferDeclined) {
+      await this.onOfferDeclined(declined.orderId);
+    }
+
+    return {
+      status: "declined" as const,
+      offer_id: declined.offerId,
+      order_id: declined.orderId,
     };
   }
 

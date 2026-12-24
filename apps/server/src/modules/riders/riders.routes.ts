@@ -122,6 +122,30 @@ export const ridersRoutes: FastifyPluginAsync<RidersRoutesDeps> = async (fastify
     }
   );
 
+  app.post(
+    "/api/riders/:id/offers/:offerId/decline",
+    {
+      preHandler: [riderGuard],
+      schema: {
+        tags: ["Riders"],
+        summary: "Decline a pending delivery offer and immediately re-dispatch to next rider",
+        security: [{ bearerAuth: [] }],
+        params: riderOfferParamSchema,
+        response: {
+          200: z.object({
+            status: z.literal("declined"),
+            offer_id: z.string().uuid(),
+            order_id: z.string().uuid(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const user = requireUser(request);
+      return deps.ridersService.declineOffer(user, request.params.id, request.params.offerId);
+    }
+  );
+
   app.get(
     "/api/riders/:id/active",
     {

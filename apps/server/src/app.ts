@@ -190,6 +190,9 @@ export async function buildApp(deps: {
     config,
     logger
   );
+  ridersService.setOfferDeclinedHook((orderId, options) =>
+    dispatchService.enqueueDispatch(orderId, options)
+  );
   const evalService = new EvalService(pool, redis, jwt, authRepo);
   const supportService = new SupportService(pool, ordersRepo, trackingService, config, logger);
   const opsService = new OpsService(pool, redis, metrics, config);

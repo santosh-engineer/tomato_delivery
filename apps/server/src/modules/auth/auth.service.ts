@@ -4,8 +4,14 @@ import { Errors } from "../../platform/errors/app-error.js";
 import type { JwtService, AuthUser } from "../../platform/auth/jwt.js";
 import { hashPassword, verifyPassword } from "../../platform/auth/password.js";
 import type { AppConfig } from "../../config.js";
-import { AuthRepo, type UserRow } from "./auth.repo.js";
-import type { LoginInput, RegisterInput } from "./auth.schema.js";
+import { AuthRepo, type MenuItemRow, type UserRow } from "./auth.repo.js";
+import type {
+  CreateMenuItemInput,
+  LoginInput,
+  RegisterInput,
+  UpdateMenuItemInput,
+  UpdateProfileInput,
+} from "./auth.schema.js";
 
 export interface PublicUser {
   id: string;
@@ -14,9 +20,12 @@ export interface PublicUser {
   name: string;
   lat: number | null;
   lng: number | null;
+  cuisine?: string | null;
+  prep_minutes?: number;
+  capacity?: number;
 }
 
-function toPublicUser(row: UserRow): PublicUser {
+function toPublicUser(row: UserRow, capacity?: number | null): PublicUser {
   return {
     id: row.id,
     role: row.role,
@@ -24,6 +33,20 @@ function toPublicUser(row: UserRow): PublicUser {
     name: row.name,
     lat: row.lat,
     lng: row.lng,
+    ...(row.role === "restaurant"
+      ? { cuisine: row.cuisine, prep_minutes: row.prep_minutes }
+      : {}),
+    ...(row.role === "rider" && typeof capacity === "number" ? { capacity } : {}),
+  };
+}
+
+function toMenuItemDto(item: MenuItemRow) {
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    price: Number((item.price_paise / 100).toFixed(2)),
+    available: item.available,
   };
 }
 
@@ -59,7 +82,10 @@ export class AuthService {
         email: user.email,
         name: user.name,
       });
-      return { token, user: toPublicUser(user) };
+      return {
+        token,
+        user: toPublicUser(user, input.role === "rider" ? (input.capacity ?? 2) : null),
+      };
     } catch (err) {
       if (isPgUniqueViolation(err)) {
         throw Errors.conflict("EMAIL_EXISTS", "An account with this email already exists");
@@ -74,19 +100,47 @@ export class AuthService {
     const valid = await verifyPassword(input.password, user.password_hash);
     if (!valid) throw Errors.unauthorized("Invalid email or password");
 
+    const capacity =
+      user.role === "rider" ? await this.repo.getRiderCapacity(this.pool, user.id) : null;
     const token = await this.jwt.sign({
       id: user.id,
       role: user.role,
       email: user.email,
       name: user.name,
     });
-    return { token, user: toPublicUser(user) };
+    return { token, user: toPublicUser(user, capacity) };
   }
 
   async getMe(userId: string): Promise<PublicUser> {
     const user = await this.repo.findById(this.pool, userId);
     if (!user) throw Errors.notFound("User not found");
-    return toPublicUser(user);
+    const capacity =
+      user.role === "rider" ? await this.repo.getRiderCapacity(this.pool, user.id) : null;
+    return toPublicUser(user, capacity);
+  }
+
+  async updateProfile(actor: AuthUser, input: UpdateProfileInput): Promise<PublicUser> {
+    const updated = await withTransaction(this.pool, async (client) => {
+      const user = await this.repo.updateUserProfile(client, actor.id, {
+        name: input.name,
+        lat: input.lat,
+        lng: input.lng,
+        cuisine: actor.role === "restaurant" ? input.cuisine : undefined,
+        prepMinutes: actor.role === "restaurant" ? input.prep_minutes : undefined,
+      });
+      if (!user) throw Errors.notFound("User not found");
+
+      let capacity: number | null = null;
+      if (actor.role === "rider") {
+        if (input.capacity !== undefined) {
+          await this.repo.updateRiderCapacity(client, actor.id, input.capacity);
+        }
+        capacity = await this.repo.getRiderCapacity(client, actor.id);
+      }
+      return { user, capacity };
+    });
+
+    return toPublicUser(updated.user, updated.capacity);
   }
 
   async listRestaurants() {
@@ -101,12 +155,12 @@ export class AuthService {
     }));
   }
 
-  async getRestaurantMenu(restaurantId: string) {
+  async getRestaurantMenu(restaurantId: string, includeUnavailable = false) {
     const rest = await this.repo.findById(this.pool, restaurantId);
     if (!rest || rest.role !== "restaurant") {
       throw Errors.notFound("Restaurant not found");
     }
-    const items = await this.repo.listMenuItems(this.pool, restaurantId);
+    const items = await this.repo.listMenuItems(this.pool, restaurantId, includeUnavailable);
     return {
       restaurant: {
         id: rest.id,
@@ -116,13 +170,52 @@ export class AuthService {
         lat: rest.lat,
         lng: rest.lng,
       },
-      items: items.map((item) => ({
-        id: item.id,
-        name: item.name,
-        description: item.description,
-        price: Number((item.price_paise / 100).toFixed(2)),
-      })),
+      items: items.map(toMenuItemDto),
     };
+  }
+
+  private assertCanManageRestaurant(actor: AuthUser, restaurantId: string): void {
+    if (actor.role !== "admin" && !(actor.role === "restaurant" && actor.id === restaurantId)) {
+      throw Errors.forbidden("Only the owning restaurant or admin can manage this menu");
+    }
+  }
+
+  async createMenuItem(actor: AuthUser, restaurantId: string, input: CreateMenuItemInput) {
+    this.assertCanManageRestaurant(actor, restaurantId);
+    const rest = await this.repo.findById(this.pool, restaurantId);
+    if (!rest || rest.role !== "restaurant") throw Errors.notFound("Restaurant not found");
+    const created = await this.repo.createMenuItem(this.pool, {
+      restaurantId,
+      name: input.name,
+      description: input.description ?? null,
+      pricePaise: Math.round(input.price * 100),
+      available: input.available ?? true,
+    });
+    return toMenuItemDto(created);
+  }
+
+  async updateMenuItem(
+    actor: AuthUser,
+    restaurantId: string,
+    itemId: string,
+    input: UpdateMenuItemInput
+  ) {
+    this.assertCanManageRestaurant(actor, restaurantId);
+    const updated = await this.repo.updateMenuItem(this.pool, restaurantId, itemId, {
+      name: input.name,
+      description: input.description,
+      pricePaise: input.price !== undefined ? Math.round(input.price * 100) : undefined,
+      available: input.available,
+    });
+    if (!updated) throw Errors.notFound("Menu item not found");
+    return toMenuItemDto(updated);
+  }
+
+  async deleteMenuItem(actor: AuthUser, restaurantId: string, itemId: string) {
+    this.assertCanManageRestaurant(actor, restaurantId);
+    const deleted = await this.repo.deleteMenuItem(this.pool, restaurantId, itemId);
+    if (!deleted) throw Errors.notFound("Menu item not found");
+    return { deleted: true, id: itemId };
   }
 
   async listDemoAccounts() {

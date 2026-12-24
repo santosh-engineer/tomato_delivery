@@ -15,6 +15,9 @@ export interface User {
   name: string;
   lat: number | null;
   lng: number | null;
+  cuisine?: string | null;
+  prep_minutes?: number;
+  capacity?: number;
 }
 
 export interface DemoAccount {
@@ -38,6 +41,7 @@ export interface MenuItem {
   name: string;
   description: string | null;
   price: number;
+  available?: boolean;
 }
 
 export interface OrderItem {
